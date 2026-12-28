@@ -148,6 +148,27 @@ function batchTable(a,order){
  let bs=a.batches.map(b=>({...b,...reduce([b])}));if(order==="desc")bs.reverse();else if(order==="ctr")bs.sort((l,r)=>(r.ctr??-1)-(l.ctr??-1));
  return tbl(["Группа","Дата","Вариант","План","Отправлено","Открыли","OR","Перешли","CTR","CTOR","Отписки","Ошибки"],bs.map(b=>`<tr><td><b>№ ${h(String(b.n).padStart(3,"0"))}</b></td><td>${h(dt(b.date,"short"))}</td><td><span class="variant">${bullet(dots[cohortName(b.variant)])}${h(b.variant)}</span></td><td>${fmt(b.planned)}</td><td>${fmt(b.sent)}</td><td>${fmt(b.opens)}</td><td>${h(pc(b.or))}</td><td>${fmt(b.clicks)}</td><td>${h(pc(b.ctr))}</td><td>${h(pc(b.ctor))}</td><td>${fmt(b.unsubs)}</td><td>${fmt(b.errors)}</td></tr>`).join(""),"Группы отправки",true)
 }
+function sameAge(data,idx) {
+ const shots=data.snapshots.slice(0,idx+1);
+ const records=[], all=shots.at(-1).batches;
+ for(const d of [1,7]){
+  const bins=[[],[],[]];
+  for(const b of all){
+   const target=new Date(Date.parse(b.date+"T00:00:00Z")+d*86400000).toISOString().slice(0,10);
+   const s=shots.find(v=>v.asof.slice(0,10)===target&&v.asof.slice(11,16)>="07:00"&&v.asof.slice(11,16)<="10:59"&&v.batches.some(row=>row.n===b.n));
+   if(s)bins[cohortName(b.variant)].push(s.batches.find(row=>row.n===b.n));
+  }
+  bins.forEach((arr,i)=>{if(arr.length)records.push({when:d===1?"На следующее утро":"Через 7 дней",label:variantNames[i],groups:arr.length,...reduce(arr)})})
+ }
+ if(!records.length)return "";
+ const rows=records.map(r=>`<tr><td>${h(r.when)}</td><td>${h(r.label)}</td><td>${fmt(r.groups)}</td><td>${fmt(r.sent)}</td><td>${pc(r.or)}</td><td>${pc(r.ctr)}</td><td>${pc(r.ctor)}</td><td>${pc(r.ur)}</td></tr>`).join("");
+ return `<section class="panel full">${header("Письма на одинаковом сроке","Для каждой группы взят первый доступный утренний замер на следующий и седьмой день. Пропущенные замеры исключены. Это позволяет отделить эффект времени от различий между текстами.")}${tbl(["Срок","Вариант","Групп","Отправлено","Открыли","CTR","CTOR","Отписки"],rows,"Сравнение за одинаковые сроки")}</section>`
+}
+function delayed(s,a){
+ const r=s.assisted;
+ if(!r||!n(r.goalUsers))return "";
+ return `<section class="panel full">${header("Регистрация при повторных визитах","Две модели оценки одного результата. Значения могут пересекаться, поэтому их нельзя складывать.")}${tbl(["Атрибуция","Посетители с целью","Целевые визиты","Достижения"],[["Последний переход",a],["Последний значимый переход · кросс-девайс",r]].map(([label,o])=>`<tr><td>${h(label)}</td><td>${fmt(o.goalUsers)}</td><td>${fmt(o.goalVisits)}</td><td>${fmt(o.goals)}</td></tr>`).join(""),"Сопоставление моделей атрибуции")}<p class="sub gap">Вторая модель учитывает часть возвратов после перехода из письма, в том числе на другом устройстве. Это оценка связи рассылки с действием на сайте.</p></section>`
+}
 function siteBreakdown(s,goal){
  if(!s.siteRows?.length)return "";
  const body=s.siteRows.map(r=>`<tr><td class="line-name">${h(r.name)}</td><td>${fmt(r.visits)}</td><td>${fmt(r.users)}</td><td>${h(pc(r.bounceRate))}</td><td>${goal?fmt(r.goalUsers):"—"}</td><td>${goal?h(pc(pct(r.goalUsers,r.users))):"—"}</td></tr>`).join("");
@@ -193,7 +214,8 @@ function methodology(data,s,goal){
  <p><b>Цель</b> — ${h(goal||"нет подтверждённой цели")}. Целевые посетители учитываются один раз в пределах выбранного периода. Достижения цели могут повторяться.${data.goalType==="author"?"":" Достижение цели не подтверждает статус автора."}</p>
  <p><b>Конверсия посетителей</b> = целевые посетители / посетители. <b>Конверсия визитов</b> = целевые визиты / визиты. На 1 000 писем приходится число целевых посетителей, делённое на отправленные и умноженное на 1 000.</p>
  <p><b>Отказы</b> — доля визитов, отмеченных Метрикой как отказ. Это показатель поведения на сайте. Отписки и ошибки почты учитываются отдельно. Глубина и время — средние значения за визит.</p>
- <p><b>Атрибуция</b> ведётся по UTM рассылки. Общая метка нескольких групп не позволяет распределить регистрации по отдельным письмам или датам отправки.</p>
+ <p><b>Атрибуция</b> — «Последний переход» по проверенным меткам рассылки. Исключены визиты до начала массовой отправки. Общая метка нескольких групп не позволяет распределить регистрации по отдельным письмам или датам отправки.</p>
+ <p>Цель фиксирует отправку выбранной формы. Для проверки создания учётной записи и статуса автора нужны данные площадки.</p>
  </div></div><p class="footnote"><b>Как читать цифры.</b> В срез включены накопленные результаты за период, в том числе поздние действия по ранним письмам. Разница между срезами отражает изменение общего значения. Прочерк означает отсутствие данных или нулевой знаменатель. Ноль означает подтверждённое нулевое значение. Время отчёта — Самара (UTC+4).</p>
  <div class="refs gap"><a href="https://helpdesk.bitrix24.ru/open/24375206/" rel="noopener noreferrer" target="_blank">Статистика рассылок</a><a href="https://yandex.ru/support/metrica/ru/reports/tags-utm" rel="noopener noreferrer" target="_blank">UTM-метки</a><a href="https://yandex.ru/support/metrica/ru/general/goals" rel="noopener noreferrer" target="_blank">Цели в Метрике</a><a href="https://yandex.ru/support/metrica/ru/general/glossary" rel="noopener noreferrer" target="_blank">Словарь Метрики</a></div>
  </details>`
@@ -227,6 +249,8 @@ function build(data,idx,history,mode,sort){
  <div class="legend"><span class="source">${bullet()}Битрикс24</span><span class="source">${bullet(B)}Яндекс Метрика</span></div>
  <div class="chartwrap trends" id="charts"></div><p class="sub" id="trend-note"></p></section>
  ${variantTable(a)}
+ ${sameAge(data,idx)}
+ ${delayed(s,a)}
  ${siteBreakdown(s,goal)}
  <section class="panel full many">${header("Группы отправки","Дата соответствует дню отправки. Результаты включают поздние открытия и клики.",`<select class="sort" id="order" aria-label="Порядок групп"><option value="desc">Сначала новые</option><option value="asc">Сначала первые</option><option value="ctr">По убыванию CTR</option></select>`)}
  <div id="batches"></div></section>
